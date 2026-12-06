@@ -2730,7 +2730,7 @@ function saveMerged(key, local, paths){
 // Вкладка, открытая до обновления сайта, работает на старом коде. Раз в 10 минут
 // сверяем версию с сайтом; если она устарела — запись в базу выключается,
 // в фоне вкладка перезагружается сама, на экране просим обновить страницу.
-const APP_BUILD = '2026-12-06.1';
+const APP_BUILD = '2026-12-06.2';
 let appOutdated = false;
 async function checkAppVersion(){
   if(appOutdated || location.protocol === 'file:') return;
@@ -3016,7 +3016,7 @@ async function pollSharedData(){
   isPolling = true;
   try{
     storeReadFailed = false;
-    const [freshEmployees, freshKpi, freshLogs, freshActiveMonth, freshAdminPin, freshSheetUrls, freshSchedules, freshLedger, freshTrackerUrl, freshTrackerData, freshOrdersCsv, freshOrdersOv, freshCashUrls, freshCashTotals, freshPlanOv, freshTasks, freshAdmins, freshKb] = await Promise.all([
+    const [freshEmployees, freshKpi, freshLogs, freshActiveMonth, freshAdminPin, freshSheetUrls, freshSchedules, freshLedger, freshTrackerUrl, freshTrackerData, freshOrdersCsv, freshOrdersOv, freshCashUrls, freshCashTotals, freshPlanOv, freshTasks, freshAdmins, freshKb, freshPing] = await Promise.all([
       storeGet('app:employees', SHARED),
       storeGet('app:kpiData', SHARED),
       loadAttendance(),
@@ -3035,6 +3035,7 @@ async function pollSharedData(){
       loadTasks(),
       storeGet('app:admins', SHARED),
       loadKb(),
+      storeGet('app:sheetPing', SHARED),
     ]);
     // Если чтение упало — данные могли прийти из локального кэша.
     // Применять их поверх текущих не нужно: в памяти уже актуальнее.
@@ -3052,6 +3053,7 @@ async function pollSharedData(){
       return;
     }
     pollFailStreak = 0;
+    onSheetPing(freshPing);
 
     // Чтение прошло успешно — если раньше сидели в режиме «только чтение»,
     // связь вернулась, можно снова сохранять.
@@ -5869,7 +5871,38 @@ async function silentAutoSync(){
     if(anyUrl && employees.some(e=>e.department==='os')) await syncOsData(activeMonth, true);
   }catch(e){ console.error('auto-sync failed', e); }
   finally{ autoSyncBusy = false; }
+  // Тихая синхронизация сама экран не перерисовывала: у руководителя он обновлялся
+  // через базу, а у сотрудника (ему писать эти цифры в базу нельзя) свежие цифры
+  // лежали в памяти невидимыми до первого клика.
+  if(!isEditingSomething()){ renderPending = false; render(); } else renderPending = true;
   syncHistoryMonths();
+}
+
+// ── Мгновенное обновление из таблиц ──
+// Скрипт в Google-таблице при каждой правке дёргает функцию в базе, та ставит
+// метку app:sheetPing (время правки). Сайт видит новую метку при очередном опросе
+// (раз в 8 секунд) и сразу подтягивает таблицы — не дожидаясь пятиминутного таймера.
+// Чаще раза в 15 секунд не подтягиваем, чтобы серия правок не грузила Google.
+let sheetPingSeen = null, fastSyncTimer = null;
+function onSheetPing(v){
+  const n = Number(v) || 0;
+  if(sheetPingSeen === null){ sheetPingSeen = n; return; }   // первая проверка — просто запоминаем
+  if(n <= sheetPingSeen) return;
+  sheetPingSeen = n; requestFastSync(0);
+}
+function requestFastSync(minWait){
+  if(fastSyncTimer) return;
+  const wait = Math.max(minWait || 0, 15000 - (Date.now() - autoSyncAt));
+  fastSyncTimer = setTimeout(async ()=>{
+    fastSyncTimer = null;
+    if(autoSyncBusy){ requestFastSync(0); return; }
+    await silentAutoSync();
+  }, wait);
+}
+// Свою продажу сайт вписывает в таблицу скриптом, а правки скриптов таблица
+// не замечает — поэтому метку ставим сами, чтобы обновились и остальные
+async function pingSheets(){
+  try{ await fetch(`${SUPABASE_URL}/rest/v1/rpc/dramify_sheet_ping`, {method:'POST', headers: Object.assign({'Content-Type':'application/json'}, await sbHeaders()), body:'{}'}); }catch(e){}
 }
 
 // Прошлые месяцы для «Истории по месяцам». Раньше автоматически пересчитывался
@@ -8912,6 +8945,8 @@ function saleSubmitted(payload, msg){
       salesResultMsg = msg;
       // Фиксируем время продажи для статистики в админке
       try{ recordSaleTime(payload); }catch(e){ console.error('recordSaleTime', e); }
+      // продажа ушла в таблицу — подтянем её у себя и попросим остальных
+      pingSheets(); requestFastSync(5000);
       // Показываем TG-уведомление
       showTgNotif(payload);
       // Сброс формы (кроме таргета и метода оплаты)

@@ -412,6 +412,40 @@ create trigger dramify_admins_guard
   when (new.key = 'app:admins')
   execute function public.dramify_admins_guard();
 
+-- ── Мгновенное обновление из Google-таблиц ───────────────────────────────────
+-- Скрипт в таблице при каждой правке вызывает эту функцию (rpc/dramify_sheet_ping),
+-- она ставит метку app:sheetPing = время правки, сайт видит её и сразу подтягивает
+-- таблицы. Функция умеет только одно — обновить эту метку (не чаще раза в 3 секунды),
+-- поэтому её можно вызывать без входа: ничего прочитать или испортить через неё нельзя.
+create or replace function public.dramify_sheet_ping()
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  ms text := (floor(extract(epoch from clock_timestamp()) * 1000))::bigint::text;
+  coltype text;
+begin
+  if exists (select 1 from public.kv_store where key = 'app:sheetPing'
+             and updated_at > now() - interval '3 seconds') then
+    return;
+  end if;
+  select data_type into coltype from information_schema.columns
+   where table_schema = 'public' and table_name = 'kv_store' and column_name = 'value';
+  if coltype in ('json', 'jsonb') then
+    execute format('insert into public.kv_store(key, value, updated_at) values ($1, to_jsonb($2::text)::%s, now())
+                    on conflict (key) do update set value = excluded.value, updated_at = now()', coltype)
+      using 'app:sheetPing', ms;
+  else
+    insert into public.kv_store(key, value, updated_at) values ('app:sheetPing', ms, now())
+      on conflict (key) do update set value = excluded.value, updated_at = now();
+  end if;
+end;
+$$;
+revoke all on function public.dramify_sheet_ping() from public;
+grant execute on function public.dramify_sheet_ping() to anon, authenticated;
+
 -- старое общее правило больше не используется
 drop function if exists public.dramify_can_write(text) cascade;
 
