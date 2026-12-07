@@ -622,6 +622,10 @@
   .kb-q-multi{font-size:12px;color:var(--kb-accent);font-weight:600;margin:-4px 0 6px;}
   @media (max-width:600px){ .qe-o{padding-left:0;flex-wrap:wrap;} .qe-ok{width:auto;} .qe-add{padding-left:0;} }
   .sales-wrap-admin{max-width:900px;margin:0 auto;}
+  .sf-chips{display:flex;flex-wrap:wrap;gap:6px;}
+  .sf-chip{display:inline-flex;align-items:center;gap:6px;padding:7px 11px;white-space:nowrap;line-height:1.2;border-radius:999px;border:1px solid var(--bg3);background:var(--bg1);font-size:13px;color:var(--ink2);cursor:pointer;user-select:none;-webkit-user-select:none;transition:background .15s,border-color .15s,color .15s;}
+  .sf-chip input{margin:0;accent-color:var(--p6);}
+  .sf-chip.on{background:var(--p1);border-color:var(--p5);color:var(--p6);font-weight:600;}
   .tu-sale{display:flex;align-items:center;gap:6px;height:34px;padding:0 14px;border-radius:10px;border:1px solid rgba(255,255,255,.2);background:rgba(255,255,255,.08);color:#fff;font:600 13px var(--font);cursor:pointer;white-space:nowrap;transition:background .15s, color .15s, transform .15s;}
   .tu-sale:hover{background:rgba(255,255,255,.16);}
   .tu-sale:active{transform:scale(.96);}
@@ -2730,7 +2734,7 @@ function saveMerged(key, local, paths){
 // Вкладка, открытая до обновления сайта, работает на старом коде. Раз в 10 минут
 // сверяем версию с сайтом; если она устарела — запись в базу выключается,
 // в фоне вкладка перезагружается сама, на экране просим обновить страницу.
-const APP_BUILD = '2026-12-06.2';
+const APP_BUILD = '2026-12-07.2';
 let appOutdated = false;
 async function checkAppVersion(){
   if(appOutdated || location.protocol === 'file:') return;
@@ -8436,14 +8440,14 @@ let salesResult = '';   // '' | 'ok' | 'err'
 let salesResultMsg = '';
 
 // Список стран для «Таргет»
-const TARGET_OPTIONS = ['Беларусь','Грузия','Азербайджан','Армения','Израиль','Казахстан','Россия','Другое'];
+const TARGET_OPTIONS = ['Беларусь','Грузия','Азербайджан','Армения','Израиль','Казахстан','Россия','Турция','Дубай','Другое'];
 
 // Методы оплаты (берём из реальных значений в таблице)
 const PAY_METHODS = ['Lava top','Halyk Gani','Halyk Mars','FREEDOM GANI','Kaspi gani','ВТБ','DM GANI вестерн юнион','Другое'];
 
 // Длительности
 const DURATION_OPTIONS = ['1,5 мин','2 мин','2,5 мин','3 мин','3,5 мин','4 мин','4,5 мин','5 мин','6 мин','Другое'];
-const ADDON_OPTIONS = ['', '+Диктор', '+ЛЮКС', 'Другое'];
+const ADDON_OPTIONS = ['', '+Диктор', '+Диктор голосом ГГ', '+ЛЮКС', '+ПРЕМИУМ', 'Другое'];
 
 // ИСПРАВЛЕНО: раньше набранное в форме продажи жило только в DOM и попадало в
 // salesForm лишь в момент отправки. Любая фоновая синхронизация (раз в 8 с)
@@ -8457,6 +8461,14 @@ const SALES_FIELDS = {
   sf_payMethod:'payMethod', sf_earnings:'earnings',
   sf_deliveryDate:'deliveryDate', sf_sheetMonth:'sheetMonth', sf_seller:'seller',
 };
+function sfAddonChanged(){
+  const box = document.getElementById('sf_addon_box'); if(!box) return;
+  const sel = [...box.querySelectorAll('input:checked')].map(i=>i.value);
+  box.querySelectorAll('.sf-chip').forEach(l=>l.classList.toggle('on', l.querySelector('input').checked));
+  const h = document.getElementById('sf_addon'); if(h) h.value = sel.join('|');
+  salesForm.addon = sel.join('|');
+  const c = document.getElementById('sf_addon_custom_wrap'); if(c) c.style.display = sel.includes('Другое') ? 'block' : 'none';
+}
 function syncSalesFormFromDom(){
   Object.keys(SALES_FIELDS).forEach(id=>{
     const el = document.getElementById(id);
@@ -8500,8 +8512,10 @@ function renderSalesView(){
     `<option value="${m}" ${salesForm.payMethod===m?'selected':''}>${m}</option>`).join('');
   const durOpts = DURATION_OPTIONS.map(d=>
     `<option value="${d}" ${salesForm.duration===d?'selected':''}>${d||'—'}</option>`).join('');
-  const addonOpts = ADDON_OPTIONS.map(a=>
-    `<option value="${a}" ${salesForm.addon===a?'selected':''}>${a||'— нет —'}</option>`).join('');
+  // Доп. услуг можно отметить несколько: в salesForm.addon они лежат через «|»
+  const addonSel = String(salesForm.addon||'').split('|').filter(Boolean);
+  const addonOpts = ADDON_OPTIONS.filter(Boolean).map(a=>
+    `<label class="sf-chip${addonSel.includes(a)?' on':''}"><input type="checkbox" value="${escapeHtml(a)}" ${addonSel.includes(a)?'checked':''} onchange="sfAddonChanged()">${escapeHtml(a)}</label>`).join('');
   const monthOpts = MONTHS_RU.map(m=>
     `<option value="${m}" ${salesForm.sheetMonth===m?'selected':''}>${m}</option>`).join('');
 
@@ -8584,11 +8598,10 @@ function renderSalesView(){
           </div>
         </div>
         <div class="field-item">
-          <label class="field-label">Доп. услуга</label>
-          <select id="sf_addon" onchange="(function(){const v=document.getElementById('sf_addon').value;const c=document.getElementById('sf_addon_custom_wrap');if(c)c.style.display=v==='Другое'?'block':'none';})()">
-            ${addonOpts}
-          </select>
-          <div id="sf_addon_custom_wrap" style="display:${salesForm.addon==='Другое'?'block':'none'};margin-top:6px;">
+          <label class="field-label">Доп. услуги <span style="font-weight:400;opacity:.7">· можно несколько</span></label>
+          <input type="hidden" id="sf_addon" value="${escapeHtml(addonSel.join('|'))}">
+          <div class="sf-chips" id="sf_addon_box">${addonOpts}</div>
+          <div id="sf_addon_custom_wrap" style="display:${addonSel.includes('Другое')?'block':'none'};margin-top:6px;">
             <input type="text" id="sf_addon_custom" value="${escapeHtml(salesForm.addonCustom||'')}" placeholder="Введите доп. услугу">
           </div>
         </div>
@@ -8874,10 +8887,9 @@ async function submitSalesForm(){
     ? (salesForm.targetCustom || 'Другое')
     : salesForm.target;
   // Доп. услуга
-  const addonFinal = salesForm.addon === 'Другое'
-    ? (salesForm.addonCustom || '')
-    : salesForm.addon;
-  // Склеиваем: "2,5 мин+Диктор" или просто "2,5 мин"
+  const addonFinal = String(salesForm.addon||'').split('|').filter(Boolean)
+    .map(a=> a === 'Другое' ? (salesForm.addonCustom || '') : a).join('');
+  // Склеиваем: "2,5 мин+Диктор", "2,5 мин+Диктор голосом ГГ+ЛЮКС" или просто "2,5 мин"
   const durationFull = addonFinal ? durationFinal + addonFinal : durationFinal;
 
   if(!salesForm.clientName){ showToast('Введите имя клиента','error'); return; }
